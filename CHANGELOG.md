@@ -1,3 +1,8 @@
+### 1.7.0
+* API base URL setting: every endpoint is built from one base URL. Set it per client (setApiBaseUrl, or the new optional baseUrl constructor argument, e.g. HtmlToPdfClient(apiKey, baseUrl)), for all clients (selectpdf.setGlobalApiBaseUrl) or with the SELECTPDF_API_BASE_URL environment variable. A base URL set in code takes precedence over the environment variable. getApiBaseUrl() returns the base URL in use.
+* The default base URL is unchanged (https://selectpdf.com), so nothing changes for code that does not set it.
+* Endpoints set with setApiEndpoint, setApiAsyncEndpoint or setApiWebElementsEndpoint still take precedence over the base URL.
+
 ### 1.6.0
 Brings the Python client to feature parity with the .NET client 1.6.0. The Python client skipped 1.5.0, so this release also contains the 1.5.0 features.
 

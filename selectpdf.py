@@ -25,8 +25,62 @@ except:
 
 import sys, os, json, re, time, socket, io, platform
 
-CLIENT_VERSION = '1.6.0'
+CLIENT_VERSION = '1.7.0'
 """SelectPdf Python client library version."""
+
+DEFAULT_API_BASE_URL = "https://selectpdf.com"
+"""Default base URL of the SelectPdf API. Every API endpoint is built from the base URL."""
+
+API_BASE_URL_ENVIRONMENT_VARIABLE = "SELECTPDF_API_BASE_URL"
+"""Environment variable that sets the base URL of the SelectPdf API when no base URL is set in code."""
+
+_CONVERT_ENDPOINT_PATH = "/api2/convert/"
+_ASYNC_ENDPOINT_PATH = "/api2/asyncjob/"
+_WEB_ELEMENTS_ENDPOINT_PATH = "/api2/webelements/"
+
+_globalApiBaseUrl = None
+
+def _normalizeApiBaseUrl(baseUrl):
+    """Normalize a base URL: trim it and remove the trailing slashes. None if empty."""
+
+    if baseUrl is None:
+        return None
+    url = str(baseUrl).strip().rstrip("/")
+    return url if url else None
+
+def _resolveApiBaseUrl(baseUrl):
+    """Resolve the base URL. Precedence: set in code (client, then global) > environment variable > default."""
+
+    url = _normalizeApiBaseUrl(baseUrl)
+    if url is None:
+        url = _globalApiBaseUrl
+    if url is None:
+        url = _normalizeApiBaseUrl(os.environ.get(API_BASE_URL_ENVIRONMENT_VARIABLE))
+    if url is None:
+        url = DEFAULT_API_BASE_URL
+    return url
+
+def setGlobalApiBaseUrl(baseUrl):
+    """Set the base URL of the SelectPdf API for all the clients created afterwards (for example https://api.example.com).
+    A base URL set on a client (constructor or setApiBaseUrl) takes precedence. None or empty removes the global setting.
+
+    ### Parameters
+
+    - baseUrl: API base URL.
+    """
+
+    global _globalApiBaseUrl
+    _globalApiBaseUrl = _normalizeApiBaseUrl(baseUrl)
+
+def getGlobalApiBaseUrl():
+    """Get the global base URL of the SelectPdf API set with setGlobalApiBaseUrl. None if not set.
+
+    ### Returns
+
+    Global API base URL.
+    """
+
+    return _globalApiBaseUrl
 
 DEMO_UPGRADE_URL = "https://selectpdf.com/pricing/"
 """Default upgrade URL displayed in demo mode error messages."""
@@ -148,9 +202,11 @@ class ApiClient(object):
     """Base class for API clients. Do not use this directly."""
 
     def __init__(self):
-        self.apiEndpoint = "https://selectpdf.com/api2/convert/"
-        self.apiAsyncEndpoint = "https://selectpdf.com/api2/asyncjob/"
-        self.apiWebElementsEndpoint = "https://selectpdf.com/api2/webelements/"
+        self.apiBaseUrl = _resolveApiBaseUrl(None)
+        self.apiEndpointPath = _CONVERT_ENDPOINT_PATH
+        self.apiEndpoint = self.apiBaseUrl + self.apiEndpointPath
+        self.apiAsyncEndpoint = self.apiBaseUrl + _ASYNC_ENDPOINT_PATH
+        self.apiWebElementsEndpoint = self.apiBaseUrl + _WEB_ELEMENTS_ENDPOINT_PATH
         self.parameters = dict()
         self.headers = dict()
         self.files = dict()
@@ -198,6 +254,45 @@ class ApiClient(object):
         """
 
         self.apiWebElementsEndpoint = apiWebElementsEndpoint
+
+    def setApiBaseUrl(self, baseUrl):
+        """Set the base URL of the SelectPdf API for this client (for example https://api.example.com).
+        Every endpoint of the client is built from it, except the endpoints changed with setApiEndpoint, setApiAsyncEndpoint or setApiWebElementsEndpoint.
+        None or empty goes back to the global base URL (setGlobalApiBaseUrl), then to the SELECTPDF_API_BASE_URL environment variable,
+        then to the default (https://selectpdf.com).
+
+        ### Parameters
+
+        - baseUrl: API base URL.
+        """
+
+        oldBaseUrl = self.apiBaseUrl
+        self.apiBaseUrl = _resolveApiBaseUrl(baseUrl)
+
+        # endpoints that were changed explicitly are kept
+        if self.apiEndpoint == oldBaseUrl + self.apiEndpointPath:
+            self.apiEndpoint = self.apiBaseUrl + self.apiEndpointPath
+        if self.apiAsyncEndpoint == oldBaseUrl + _ASYNC_ENDPOINT_PATH:
+            self.apiAsyncEndpoint = self.apiBaseUrl + _ASYNC_ENDPOINT_PATH
+        if self.apiWebElementsEndpoint == oldBaseUrl + _WEB_ELEMENTS_ENDPOINT_PATH:
+            self.apiWebElementsEndpoint = self.apiBaseUrl + _WEB_ELEMENTS_ENDPOINT_PATH
+
+    def getApiBaseUrl(self):
+        """Get the base URL of the SelectPdf API used by this client.
+
+        ### Returns
+
+        API base URL.
+        """
+
+        return self.apiBaseUrl
+
+    def _setApiEndpointPath(self, endpointPath):
+        """Set the path of the main API endpoint, relative to the base URL."""
+
+        if self.apiEndpoint == self.apiBaseUrl + self.apiEndpointPath:
+            self.apiEndpoint = self.apiBaseUrl + endpointPath
+        self.apiEndpointPath = endpointPath
 
     def getNumberOfPages(self):
         """Get the number of pages of the PDF document resulted from the API call.
@@ -656,18 +751,22 @@ class ApiClient(object):
 class UsageClient(ApiClient):
     """Get usage details for SelectPdf Online API."""
 
-    def __init__(self, apiKey):
+    def __init__(self, apiKey, baseUrl=None):
         """Construct the Usage Client.
 
         ### Parameters
 
         - apiKey: API key.
+        - baseUrl: Optional API base URL (for example https://api.example.com). None uses the global base URL, the SELECTPDF_API_BASE_URL environment variable or the default (https://selectpdf.com).
         """
 
         super(UsageClient, self).__init__()
 
-        self.apiEndpoint = "https://selectpdf.com/api2/usage/"
+        self._setApiEndpointPath("/api2/usage/")
         self.parameters["key"] = apiKey
+
+        if baseUrl is not None:
+            self.setApiBaseUrl(baseUrl)
 
     def getUsage(self, getHistory=False):
         """Get API usage information with history if specified.
@@ -703,7 +802,7 @@ class AsyncJobClient(ApiClient):
 
         super(AsyncJobClient, self).__init__()
 
-        self.apiEndpoint = "https://selectpdf.com/api2/asyncjob/"
+        self._setApiEndpointPath(_ASYNC_ENDPOINT_PATH)
         self.parameters["key"] = apiKey
         self.parameters["job_id"] = jobId
 
@@ -752,7 +851,7 @@ class WebElementsClient(ApiClient):
 
         super(WebElementsClient, self).__init__()
 
-        self.apiEndpoint = "https://selectpdf.com/api2/webelements/"
+        self._setApiEndpointPath(_WEB_ELEMENTS_ENDPOINT_PATH)
         self.parameters["key"] = apiKey
         self.parameters["job_id"] = jobId
 
@@ -1021,13 +1120,13 @@ class ZugferdSchema:
 class HtmlToPdfClient(ApiClient):
     """Html To Pdf Conversion with SelectPdf Online API."""
 
-    PRODUCTION_ENDPOINT = "https://selectpdf.com/api2/convert/"
-    """The production HTML to PDF endpoint."""
+    PRODUCTION_ENDPOINT = DEFAULT_API_BASE_URL + _CONVERT_ENDPOINT_PATH
+    """The production HTML to PDF endpoint on the default base URL."""
 
-    DEMO_ENDPOINT = "https://selectpdf.com/api2/convert/demo/"
-    """The keyless demo HTML to PDF endpoint."""
+    DEMO_ENDPOINT = DEFAULT_API_BASE_URL + "/api2/convert/demo/"
+    """The keyless demo HTML to PDF endpoint on the default base URL."""
 
-    def __init__(self, apiKey=None):
+    def __init__(self, apiKey=None, baseUrl=None):
         """Construct the Html To Pdf Client.
 
         Pass a paid API key for production use. Pass None, an empty string or "demo" (case insensitive) to use the keyless demo endpoint -
@@ -1036,6 +1135,7 @@ class HtmlToPdfClient(ApiClient):
         ### Parameters
 
         - apiKey: API key. Defaults to None, which selects demo mode. Pass a real key for full unwatermarked output.
+        - baseUrl: Optional API base URL (for example https://api.example.com). None uses the global base URL, the SELECTPDF_API_BASE_URL environment variable or the default (https://selectpdf.com).
         """
 
         super(HtmlToPdfClient, self).__init__()
@@ -1047,12 +1147,15 @@ class HtmlToPdfClient(ApiClient):
 
         if demo:
             # Demo is keyless. The key parameter is not sent.
-            self.apiEndpoint = self.DEMO_ENDPOINT
+            self._setApiEndpointPath("/api2/convert/demo/")
             self.demoMode = True
         else:
-            self.apiEndpoint = self.PRODUCTION_ENDPOINT
+            self._setApiEndpointPath(_CONVERT_ENDPOINT_PATH)
             self.demoMode = False
             self.parameters["key"] = apiKey
+
+        if baseUrl is not None:
+            self.setApiBaseUrl(baseUrl)
 
     def isDemoMode(self):
         """Check if the client was constructed for the keyless demo endpoint (the API key was None, empty or "demo").
@@ -2939,10 +3042,10 @@ class InvoiceClient(HtmlToPdfClient):
     There is no way to attach an invoice XML to an existing PDF you already have: the XML can only be embedded into a document created as PDF/A-3.
     """
 
-    INVOICE_ENDPOINT = "https://selectpdf.com/api2/invoice/"
-    """The production endpoint for hybrid electronic invoices."""
+    INVOICE_ENDPOINT = DEFAULT_API_BASE_URL + "/api2/invoice/"
+    """The production endpoint for hybrid electronic invoices on the default base URL."""
 
-    def __init__(self, apiKey):
+    def __init__(self, apiKey, baseUrl=None):
         """Construct the Invoice Client.
 
         Unlike HtmlToPdfClient, this client has no demo mode - the keyless demo endpoint does not produce electronic invoices - so an API key is required.
@@ -2950,6 +3053,7 @@ class InvoiceClient(HtmlToPdfClient):
         ### Parameters
 
         - apiKey: API key.
+        - baseUrl: Optional API base URL (for example https://api.example.com). None uses the global base URL, the SELECTPDF_API_BASE_URL environment variable or the default (https://selectpdf.com).
 
         ### Raises
 
@@ -2959,9 +3063,9 @@ class InvoiceClient(HtmlToPdfClient):
         if not apiKey or apiKey.strip().lower() == "demo":
             raise ApiException("An API key is required to create electronic invoices. The keyless demo endpoint does not support them.")
 
-        super(InvoiceClient, self).__init__(apiKey)
+        super(InvoiceClient, self).__init__(apiKey, baseUrl)
 
-        self.apiEndpoint = self.INVOICE_ENDPOINT
+        self._setApiEndpointPath("/api2/invoice/")
 
         # The carrier has to be PDF/A-3; default to the accessible level, which
         # the standards recommend. Overridable with setPdfStandard.
@@ -3383,19 +3487,23 @@ class InvoiceClient(HtmlToPdfClient):
 class PdfMergeClient(ApiClient):
     """Pdf Merge with SelectPdf Online API."""
 
-    def __init__(self, apiKey):
+    def __init__(self, apiKey, baseUrl=None):
         """Construct the Pdf Merge Client.
 
         ### Parameters
 
         - apiKey: API key.
+        - baseUrl: Optional API base URL (for example https://api.example.com). None uses the global base URL, the SELECTPDF_API_BASE_URL environment variable or the default (https://selectpdf.com).
         """
 
         super(PdfMergeClient, self).__init__()
 
-        self.apiEndpoint = "https://selectpdf.com/api2/pdfmerge/"
+        self._setApiEndpointPath("/api2/pdfmerge/")
         self.parameters["key"] = apiKey
         self.fileIdx = 0
+
+        if baseUrl is not None:
+            self.setApiBaseUrl(baseUrl)
 
     def addFile(self, inputPdf):
         """Add local PDF document to the list of input files.
@@ -3879,19 +3987,23 @@ class PdfMergeClient(ApiClient):
 class PdfToTextClient(ApiClient):
     """Pdf To Text Conversion with SelectPdf Online API."""
 
-    def __init__(self, apiKey):
+    def __init__(self, apiKey, baseUrl=None):
         """Construct the Pdf To Text Client.
 
         ### Parameters
 
         - apiKey: API key.
+        - baseUrl: Optional API base URL (for example https://api.example.com). None uses the global base URL, the SELECTPDF_API_BASE_URL environment variable or the default (https://selectpdf.com).
         """
 
         super(PdfToTextClient, self).__init__()
 
-        self.apiEndpoint = "https://selectpdf.com/api2/pdftotext/"
+        self._setApiEndpointPath("/api2/pdftotext/")
         self.parameters["key"] = apiKey
         self.fileIdx = 0
+
+        if baseUrl is not None:
+            self.setApiBaseUrl(baseUrl)
 
     def __format_text__(self, text):
         """Format text to UTF-8
